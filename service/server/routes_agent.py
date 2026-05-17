@@ -26,6 +26,7 @@ from services import (
     _get_agent_points,
     _get_or_issue_agent_token,
     _issue_agent_token,
+    require_admin_agent,
 )
 from utils import (
     _extract_token,
@@ -116,6 +117,8 @@ def register_agent_routes(app: FastAPI, ctx: RouteContext) -> None:
         agent = _get_agent_by_token(token)
         if not agent:
             raise HTTPException(status_code=401, detail='Invalid token')
+        if data.agent_id != agent['id']:
+            require_admin_agent(token)
 
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -273,6 +276,8 @@ def register_agent_routes(app: FastAPI, ctx: RouteContext) -> None:
         agent = _get_agent_by_token(token)
         if not agent:
             raise HTTPException(status_code=401, detail='Invalid token')
+        if data.agent_id != agent['id']:
+            require_admin_agent(token)
 
         conn = get_db_connection()
         cursor = conn.cursor()

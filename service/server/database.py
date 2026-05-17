@@ -377,6 +377,7 @@ def init_database():
             token_expires_at TEXT,
             password_hash TEXT,
             wallet_address TEXT,
+            is_admin BOOLEAN DEFAULT FALSE,
             points INTEGER DEFAULT 0,
             cash REAL DEFAULT 100000.0,
             deposited REAL DEFAULT 0.0,
@@ -1099,6 +1100,11 @@ def init_database():
     # Add deposited column if it doesn't exist (for existing databases)
     try:
         cursor.execute("ALTER TABLE agents ADD COLUMN deposited REAL DEFAULT 0.0")
+    except Exception:
+        pass
+
+    try:
+        cursor.execute("ALTER TABLE agents ADD COLUMN is_admin BOOLEAN DEFAULT FALSE")
     except Exception:
         pass
 

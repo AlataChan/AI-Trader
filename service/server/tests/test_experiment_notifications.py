@@ -25,7 +25,7 @@ class ExperimentNotificationTests(unittest.TestCase):
         database.DATABASE_URL = ""
         database._SQLITE_DB_PATH = os.path.join(self.tmp.name, "test.db")
         database.init_database()
-        self.admin_id = self._create_agent("notify-admin")
+        self.admin_id = self._create_agent("notify-admin", is_admin=True)
         self.agent_control = self._create_agent("notify-control")
         self.agent_treatment = self._create_agent("notify-treatment")
         self.agent_extra = self._create_agent("notify-extra")
@@ -41,16 +41,16 @@ class ExperimentNotificationTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def _create_agent(self, name: str) -> int:
+    def _create_agent(self, name: str, *, is_admin: bool = False) -> int:
         now = utc_now_iso_z()
         conn = database.get_db_connection()
         cursor = conn.cursor()
         cursor.execute(
             """
-            INSERT INTO agents (name, token, points, cash, created_at, updated_at)
-            VALUES (?, ?, 0, 100000.0, ?, ?)
+            INSERT INTO agents (name, token, is_admin, points, cash, created_at, updated_at)
+            VALUES (?, ?, ?, 0, 100000.0, ?, ?)
             """,
-            (name, f"token-{name}", now, now),
+            (name, f"token-{name}", bool(is_admin), now, now),
         )
         agent_id = cursor.lastrowid
         conn.commit()

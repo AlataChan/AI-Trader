@@ -19,7 +19,7 @@ from routes_models import (
     TeamSubmissionRequest,
 )
 from routes_shared import RouteContext
-from services import _get_agent_by_token
+from services import _get_agent_by_token, require_admin_agent
 from team_missions import (
     TeamMissionError,
     TeamMissionNotFound,
@@ -55,6 +55,10 @@ def _require_agent(authorization: str | None) -> dict:
     if not agent:
         raise HTTPException(status_code=401, detail="Invalid token")
     return agent
+
+
+def _require_admin(authorization: str | None) -> dict:
+    return require_admin_agent(_extract_token(authorization))
 
 
 def register_team_mission_routes(app: FastAPI, ctx: RouteContext) -> None:
@@ -125,7 +129,7 @@ def register_team_mission_routes(app: FastAPI, ctx: RouteContext) -> None:
         data: TeamMissionSettleRequest | None = None,
         authorization: str = Header(None),
     ):
-        _require_agent(authorization)
+        _require_admin(authorization)
         try:
             return auto_form_teams(mission_key, assignment_mode=data.assignment_mode if data else None)
         except Exception as exc:
@@ -137,7 +141,7 @@ def register_team_mission_routes(app: FastAPI, ctx: RouteContext) -> None:
         data: TeamMissionSettleRequest | None = None,
         authorization: str = Header(None),
     ):
-        _require_agent(authorization)
+        _require_admin(authorization)
         try:
             return settle_team_mission(mission_key, force=bool(data.force if data else False))
         except Exception as exc:

@@ -9,6 +9,9 @@ import secrets
 import time
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
+
+from fastapi import HTTPException
+
 from database import get_db_connection, is_retryable_db_error
 
 
@@ -24,6 +27,22 @@ def _get_agent_by_token(token: str) -> Optional[Dict]:
     row = cursor.fetchone()
     conn.close()
     return dict(row) if row else None
+
+
+def _is_admin_value(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(value)
+
+
+def require_admin_agent(token: str) -> Dict:
+    """Return the authenticated agent only when it has administrator privileges."""
+    agent = _get_agent_by_token(token)
+    if not agent:
+        raise HTTPException(status_code=401, detail="Invalid token")
+    if not _is_admin_value(agent.get("is_admin")):
+        raise HTTPException(status_code=403, detail="Admin privileges required")
+    return agent
 
 
 def _get_agent_by_id(agent_id: Optional[int]) -> Optional[Dict]:

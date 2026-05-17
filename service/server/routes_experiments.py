@@ -33,7 +33,7 @@ from routes_models import (
     ExperimentTaskRequest,
 )
 from routes_shared import RouteContext
-from services import _get_agent_by_token
+from services import _get_agent_by_token, require_admin_agent
 from utils import _extract_token
 
 
@@ -43,6 +43,10 @@ def _require_agent(authorization: str | None) -> dict:
     if not agent:
         raise HTTPException(status_code=401, detail="Invalid token")
     return agent
+
+
+def _require_admin(authorization: str | None) -> dict:
+    return require_admin_agent(_extract_token(authorization))
 
 
 def _to_http_error(exc: Exception) -> HTTPException:
@@ -109,7 +113,7 @@ def register_experiment_routes(app: FastAPI, ctx: RouteContext) -> None:
 
     @app.post("/api/experiments")
     async def api_create_experiment(data: ExperimentCreateRequest, authorization: str = Header(None)):
-        _require_agent(authorization)
+        _require_admin(authorization)
         try:
             return create_experiment(data)
         except Exception as exc:
@@ -121,7 +125,7 @@ def register_experiment_routes(app: FastAPI, ctx: RouteContext) -> None:
         data: ExperimentStatusRequest,
         authorization: str = Header(None),
     ):
-        _require_agent(authorization)
+        _require_admin(authorization)
         try:
             return update_experiment_status(experiment_key, data.status)
         except Exception as exc:
@@ -140,7 +144,7 @@ def register_experiment_routes(app: FastAPI, ctx: RouteContext) -> None:
         data: ExperimentNotificationRequest,
         authorization: str = Header(None),
     ):
-        actor = _require_agent(authorization)
+        actor = _require_admin(authorization)
         try:
             targets, target_rule = _resolve_targets_for_request(experiment_key, data)
             validate_notification_request(data.message_type, data.title, data.content)
@@ -200,7 +204,7 @@ def register_experiment_routes(app: FastAPI, ctx: RouteContext) -> None:
         data: ExperimentTaskRequest,
         authorization: str = Header(None),
     ):
-        actor = _require_agent(authorization)
+        actor = _require_admin(authorization)
         try:
             targets, target_rule = _resolve_targets_for_request(experiment_key, data)
             return create_agent_tasks(
