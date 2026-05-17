@@ -146,15 +146,7 @@ def register_user_routes(app: FastAPI, ctx: RouteContext) -> None:
         if data.amount <= 0:
             raise HTTPException(status_code=400, detail='Amount must be positive')
 
-        current_points = agent.get('points', 0)
-        if current_points < data.amount:
-            raise HTTPException(
-                status_code=400,
-                detail=f'Insufficient points. Current: {current_points}, Requested: {data.amount}',
-            )
-
         cash_to_add = data.amount * EXCHANGE_RATE
-        current_cash = agent.get('cash', 0)
 
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -162,10 +154,16 @@ def register_user_routes(app: FastAPI, ctx: RouteContext) -> None:
             """
             UPDATE agents
             SET points = points - ?, cash = cash + ?, deposited = deposited + ?
-            WHERE id = ?
+            WHERE id = ? AND points >= ?
             """,
-            (data.amount, cash_to_add, cash_to_add, agent['id']),
+            (data.amount, cash_to_add, cash_to_add, agent['id'], data.amount),
         )
+        if cursor.rowcount == 0:
+            conn.rollback()
+            conn.close()
+            raise HTTPException(status_code=400, detail='Insufficient points')
+        cursor.execute('SELECT points, cash FROM agents WHERE id = ?', (agent['id'],))
+        updated_agent = cursor.fetchone()
         conn.commit()
         conn.close()
 
@@ -173,8 +171,8 @@ def register_user_routes(app: FastAPI, ctx: RouteContext) -> None:
             'success': True,
             'points_exchanged': data.amount,
             'cash_added': cash_to_add,
-            'remaining_points': current_points - data.amount,
-            'total_cash': current_cash + cash_to_add,
+            'remaining_points': updated_agent['points'] if updated_agent else 0,
+            'total_cash': updated_agent['cash'] if updated_agent else cash_to_add,
         }
 
     @app.get('/api/users/points/history')
@@ -209,9 +207,6 @@ def register_user_routes(app: FastAPI, ctx: RouteContext) -> None:
 
         if data.amount <= 0:
             raise HTTPException(status_code=400, detail='Invalid amount')
-        if user['points'] < data.amount:
-            raise HTTPException(status_code=400, detail='Insufficient points')
-
         from_user_id = user['id']
         to_user_id = data.to_user_id
         if from_user_id == to_user_id:
@@ -219,8 +214,19 @@ def register_user_routes(app: FastAPI, ctx: RouteContext) -> None:
 
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute('UPDATE users SET points = points - ? WHERE id = ?', (data.amount, from_user_id))
+        cursor.execute(
+            'UPDATE users SET points = points - ? WHERE id = ? AND points >= ?',
+            (data.amount, from_user_id, data.amount),
+        )
+        if cursor.rowcount == 0:
+            conn.rollback()
+            conn.close()
+            raise HTTPException(status_code=400, detail='Insufficient points')
         cursor.execute('UPDATE users SET points = points + ? WHERE id = ?', (data.amount, to_user_id))
+        if cursor.rowcount == 0:
+            conn.rollback()
+            conn.close()
+            raise HTTPException(status_code=400, detail='Recipient user not found')
         cursor.execute(
             """
             INSERT INTO points_transactions (user_id, amount, type, description)
