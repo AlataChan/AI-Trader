@@ -4,8 +4,9 @@ import hashlib
 import os
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
@@ -124,6 +125,52 @@ class RegistrationBruteForceLockoutTests(unittest.TestCase):
             # Immediate second request must be throttled.
             r = client.post('/api/users/send-code', json={'email': email})
             self.assertEqual(r.status_code, 429, r.text)
+
+
+class RegistrationSessionOrderingTests(unittest.TestCase):
+    """User registration must commit the user row before creating a session on another connection."""
+
+    def test_commits_user_insert_before_creating_session(self) -> None:
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from routes_shared import RouteContext
+        from routes_users import register_user_routes
+
+        conn = MagicMock()
+        cursor = conn.cursor.return_value
+        cursor.fetchone.return_value = None
+        cursor.lastrowid = 42
+
+        def create_session(user_id: int) -> str:
+            self.assertEqual(user_id, 42)
+            self.assertTrue(
+                conn.commit.called,
+                'user row must be committed before creating a session on a separate connection',
+            )
+            return 'stub-token'
+
+        app = FastAPI()
+        ctx = RouteContext()
+        register_user_routes(app, ctx)
+        client = TestClient(app)
+        email = 'new-user@example.com'
+        ctx.verification_codes[email] = {
+            'code': '123456',
+            'expires_at': datetime.now(timezone.utc) + timedelta(minutes=5),
+            'attempts': 0,
+            'last_sent_at': datetime.now(timezone.utc),
+        }
+
+        with patch('routes_users.get_db_connection', return_value=conn), \
+             patch('routes_users._create_user_session', side_effect=create_session):
+            response = client.post(
+                '/api/users/register',
+                json={'email': email, 'code': '123456', 'password': 'pw1234567'},
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertNotIn(email, ctx.verification_codes)
 
 
 if __name__ == '__main__':

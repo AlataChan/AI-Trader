@@ -81,10 +81,10 @@ def register_user_routes(app: FastAPI, ctx: RouteContext) -> None:
             (data.email, password_hash),
         )
         user_id = cursor.lastrowid
-        token = _create_user_session(user_id)
-
         conn.commit()
         conn.close()
+
+        token = _create_user_session(user_id)
         del ctx.verification_codes[data.email]
 
         return {'success': True, 'token': token, 'user_id': user_id}
