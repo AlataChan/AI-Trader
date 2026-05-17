@@ -14,7 +14,7 @@ from routes_models import (
 )
 from routes_shared import RouteContext
 from services import _create_user_session, _get_agent_by_token, _get_user_by_token
-from utils import _extract_token, hash_password, verify_password
+from utils import _extract_token, hash_password, password_hash_needs_rehash, verify_password
 
 
 EXCHANGE_RATE = 1000
@@ -99,6 +99,16 @@ def register_user_routes(app: FastAPI, ctx: RouteContext) -> None:
 
         if not row or not verify_password(data.password, row['password_hash']):
             raise HTTPException(status_code=401, detail='Invalid credentials')
+
+        if password_hash_needs_rehash(row['password_hash']):
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            cursor.execute(
+                'UPDATE users SET password_hash = ? WHERE id = ?',
+                (hash_password(data.password), row['id']),
+            )
+            conn.commit()
+            conn.close()
 
         token = _create_user_session(row['id'])
         return {'token': token, 'user_id': row['id'], 'email': row['email']}

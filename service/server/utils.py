@@ -6,23 +6,53 @@ Utils Module
 
 import hashlib
 import hmac
+import bcrypt
 import secrets
 import time
 import re
 from typing import Optional, Dict, Any
 
 
+BCRYPT_PREFIX = "bcrypt$"
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
 def hash_password(password: str) -> str:
-    """Hash a password using SHA256 with salt."""
-    salt = secrets.token_hex(16)
-    hashed = hashlib.sha256((password + salt).encode()).hexdigest()
-    return f"{salt}${hashed}"
+    """Hash a password using bcrypt."""
+    hashed = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+    return f"{BCRYPT_PREFIX}{hashed}"
+
+
+def password_hash_needs_rehash(password_hash: str) -> bool:
+    """Return True for legacy password hashes that should be upgraded on login."""
+    return _is_legacy_sha256_password_hash(password_hash)
+
+
+def _is_legacy_sha256_password_hash(password_hash: str) -> bool:
+    if not isinstance(password_hash, str) or password_hash.startswith(BCRYPT_PREFIX):
+        return False
+    try:
+        salt, hashed = password_hash.split("$", 1)
+    except ValueError:
+        return False
+    return bool(salt) and bool(_SHA256_HEX_RE.fullmatch(hashed))
 
 
 def verify_password(password: str, password_hash: str) -> bool:
     """Verify a password against its hash with constant-time comparison."""
     if not isinstance(password, str) or not isinstance(password_hash, str):
         return False
+
+    if password_hash.startswith(BCRYPT_PREFIX):
+        bcrypt_hash = password_hash[len(BCRYPT_PREFIX):]
+        try:
+            return bcrypt.checkpw(password.encode("utf-8"), bcrypt_hash.encode("utf-8"))
+        except ValueError:
+            return False
+
+    if not _is_legacy_sha256_password_hash(password_hash):
+        return False
+
     try:
         salt, hashed = password_hash.split("$", 1)
     except ValueError:

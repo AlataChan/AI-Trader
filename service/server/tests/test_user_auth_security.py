@@ -3,6 +3,7 @@
 import hashlib
 import os
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,6 +13,10 @@ from unittest.mock import MagicMock, patch
 SERVER_DIR = Path(__file__).resolve().parents[1]
 if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
+
+
+def legacy_password_hash(password: str, salt: str = 'legacy-salt') -> str:
+    return f"{salt}${hashlib.sha256((password + salt).encode()).hexdigest()}"
 
 
 class VerificationCodeRandomnessTests(unittest.TestCase):
@@ -52,11 +57,12 @@ class VerifyPasswordTimingSafetyTests(unittest.TestCase):
 
     def test_uses_constant_time_compare(self) -> None:
         # We can't reliably measure timing in CI, but we can assert the
-        # implementation calls hmac.compare_digest (the documented contract).
+        # legacy verifier calls hmac.compare_digest (the documented contract).
         import utils
 
+        legacy_hash = legacy_password_hash('p')
         with patch('utils.hmac.compare_digest', wraps=utils.hmac.compare_digest) as spy:
-            utils.verify_password('p', utils.hash_password('p'))
+            utils.verify_password('p', legacy_hash)
             self.assertTrue(spy.called)
 
     def test_handles_malformed_hash(self) -> None:
@@ -67,6 +73,65 @@ class VerifyPasswordTimingSafetyTests(unittest.TestCase):
         self.assertFalse(verify_password('p', ''))
         self.assertFalse(verify_password('p', 'no-dollar-sign'))
         self.assertFalse(verify_password('p', None))  # type: ignore[arg-type]
+
+
+class PasswordMigrationTests(unittest.TestCase):
+    def test_new_password_hashes_use_bcrypt_prefix(self) -> None:
+        from utils import hash_password, verify_password
+
+        password_hash = hash_password('correct horse battery staple')
+
+        self.assertTrue(password_hash.startswith('bcrypt$'))
+        self.assertTrue(verify_password('correct horse battery staple', password_hash))
+
+    def test_legacy_sha256_hashes_still_verify(self) -> None:
+        from utils import verify_password
+
+        legacy_hash = legacy_password_hash('legacy-password')
+
+        self.assertTrue(verify_password('legacy-password', legacy_hash))
+        self.assertFalse(verify_password('wrong-password', legacy_hash))
+
+    def test_user_login_with_legacy_hash_rehashes_to_bcrypt(self) -> None:
+        from fastapi.testclient import TestClient
+
+        import database
+        from routes import create_app
+        from utils import verify_password
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            database.DATABASE_URL = ''
+            database._SQLITE_DB_PATH = os.path.join(tmpdir, 'test.db')
+            database.init_database()
+
+            conn = database.get_db_connection()
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO users (email, password_hash, points)
+                VALUES (?, ?, 0)
+                """,
+                ('legacy-user@example.com', legacy_password_hash('password123')),
+            )
+            conn.commit()
+            conn.close()
+
+            client = TestClient(create_app())
+            response = client.post(
+                '/api/users/login',
+                json={'email': 'legacy-user@example.com', 'password': 'password123'},
+            )
+
+            self.assertEqual(response.status_code, 200, response.text)
+
+            conn = database.get_db_connection()
+            cursor = conn.cursor()
+            cursor.execute('SELECT password_hash FROM users WHERE email = ?', ('legacy-user@example.com',))
+            row = cursor.fetchone()
+            conn.close()
+
+            self.assertTrue(row['password_hash'].startswith('bcrypt$'))
+            self.assertTrue(verify_password('password123', row['password_hash']))
 
 
 class RegistrationBruteForceLockoutTests(unittest.TestCase):
